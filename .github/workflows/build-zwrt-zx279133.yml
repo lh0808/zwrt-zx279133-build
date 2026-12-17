@@ -9,10 +9,6 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: zwrt-zx279133-${{ matrix.device }}
-  cancel-in-progress: true
-
 env:
   SOURCE_REPO: fxfall/ZWRT
   SOURCE_BRANCH: next
@@ -28,6 +24,9 @@ env:
 jobs:
   build:
     name: Build ${{ matrix.device }}
+    concurrency:
+      group: zwrt-zx279133-${{ matrix.device }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:
