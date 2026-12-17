@@ -24,3 +24,9 @@ CI 在 clone next 后，把 F7615MV3 DTS 中 2.5G PHY 复位脚从 `gpio0.8` 改
 - `zwrt/.ccache`：ccache 编译缓存。
 - `zwrt/dl`：源码下载包缓存。
 - 首次冷编译需要生成缓存；第二次及以后增量编译依赖缓存命中。
+
+## 重建范围
+
+- 本次重建只包含 ZWRT ZX279133 矩阵：`star_sg350h`、`zte_f7615mv3`。
+- AN7581 / PonWrt 仓库不推送、不触发、不清缓存。
+- 每个 Job 启动时 clone 最新 `fxfall/ZWRT@next`；编译完成后用 Release tag 或 build.log 中的源码 SHA 核对 fullcone 修复是否包含在内。
