@@ -1,0 +1,199 @@
+name: Build ZWRT ZX279133 Firmware
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zwrt-zx279133-${{ matrix.device }}
+  cancel-in-progress: true
+
+env:
+  SOURCE_REPO: fxfall/ZWRT
+  SOURCE_BRANCH: next
+  SOURCE_DIR: zwrt
+  TARGET_PATH: bin/targets/zte/zx279133
+  NIKKIC_REPO: user-7392/nikki-concord
+  NIKKIC_VERSION: 0.1.0-r52
+  NIKKIC_APK_NAME: luci-app-nikki-concord-0.1.0-r52.apk
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: file_macro,locale,time_macros
+  CCACHE_MAXSIZE: 4G
+
+jobs:
+  build:
+    name: Build ${{ matrix.device }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        device:
+          - star_sg350h
+          - zte_f7615mv3
+
+    steps:
+      - name: Checkout build configuration repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            gcc-multilib g++-multilib git gperf haveged help2man intltool lib32gcc-s1 \
+            libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev \
+            libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev libtool \
+            libyaml-dev lld llvm ninja-build p7zip p7zip-full patch pkgconf python3 \
+            python3-pip python3-ply python3-docutils python3-pyelftools qemu-utils re2c \
+            rsync scons squashfs-tools subversion swig texinfo time uglifyjs upx-ucl \
+            unzip wget xmlto xsltproc xxd zlib1g-dev zstd
+
+      - name: Clone ZWRT source
+        id: source
+        run: |
+          git clone --depth=1 -b "${SOURCE_BRANCH}" "https://github.com/${SOURCE_REPO}.git" "${SOURCE_DIR}"
+          SHA="$(git -C "${SOURCE_DIR}" rev-parse --short HEAD)"
+          DATE="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "tag=zwrt-${DATE}-${SHA}-${{ matrix.device }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore ccache and source downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.SOURCE_DIR }}/.ccache
+            ${{ env.SOURCE_DIR }}/dl
+          key: zwrt-${{ matrix.device }}-${{ hashFiles('configs/**') }}
+          restore-keys: |
+            zwrt-${{ matrix.device }}-
+            zwrt-
+
+      - name: Update and install feeds
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply F7615MV3 2.5G PHY reset GPIO patch
+        working-directory: ${{ env.SOURCE_DIR }}
+        if: matrix.device == 'zte_f7615mv3'
+        run: |
+          set -euo pipefail
+          dts="target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7615mv3.dts"
+          sed -i 's/<&gpio0 8 GPIO_ACTIVE_LOW>/<&gpio1 0 GPIO_ACTIVE_LOW>/' "$dts"
+          grep -n 'reset-gpios' "$dts"
+
+      - name: Copy device configuration
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: cp "../configs/${{ matrix.device }}.config" .config
+
+      - name: Download and unpack Nikki Concord APK into rootfs
+        working-directory: ${{ env.SOURCE_DIR }}
+        env:
+          NIKKIC_APK: dl/${{ env.NIKKIC_APK_NAME }}
+          NIKKIC_ROOTFS: files
+        run: |
+          set -euo pipefail
+          mkdir -p dl files
+          url="https://github.com/${NIKKIC_REPO}/releases/download/v${NIKKIC_VERSION}/${NIKKIC_APK_NAME}"
+          echo "Downloading ${url}"
+          wget -q -O "${NIKKIC_APK}" "${url}"
+
+          python3 - <<'PY'
+          import io, os, tarfile, zlib
+          apk_path = os.environ["NIKKIC_APK"]
+          rootfs = os.environ["NIKKIC_ROOTFS"]
+          raw = open(apk_path, "rb").read()
+          streams, pos = [], 0
+          while pos < len(raw):
+              decoder = zlib.decompressobj(31)
+              streams.append(decoder.decompress(raw[pos:]))
+              pos = len(raw) - len(decoder.unused_data)
+          if len(streams) < 2:
+              raise SystemExit("Nikki Concord APK structure error: data archive missing")
+          with tarfile.open(fileobj=io.BytesIO(streams[1]), mode="r:") as tar:
+              tar.extractall(rootfs, filter="data")
+          PY
+
+          chmod 0755 files/etc/init.d/nikkic files/usr/libexec/nikkic-log
+          mkdir -p files/etc/rc.d
+          ln -sfn /etc/init.d/nikkic files/etc/rc.d/S99nikkic
+
+          core="files/usr/libexec/nikkic/concord"
+          if [ -f files/usr/libexec/nikkic/concord.gz ]; then
+              chmod 0644 files/usr/libexec/nikkic/concord.gz
+          else
+              chmod 0755 "${core}"
+          fi
+
+          test -f files/etc/config/nikkic
+          test -x files/etc/init.d/nikkic
+          echo "==== Nikki Concord rootfs files ===="
+          find files -maxdepth 5 -type f | sort | sed -n '1,120p'
+
+      - name: Apply defconfig and verify selected packages
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          make defconfig
+          echo "==== Target device ===="
+          grep -E "CONFIG_TARGET_(BOARD|SUBTARGET)|_DEVICE_${{ matrix.device }}=y" .config || true
+          echo "==== Selected package config ===="
+          grep '^CONFIG_PACKAGE_' .config | sort
+
+      - name: Download sources
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: make download -j"$(nproc)" || make download -j1
+
+      - name: Build firmware
+        working-directory: ${{ env.SOURCE_DIR }}
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/${{ env.SOURCE_DIR }}/.ccache
+        run: |
+          ccache -z || true
+          set -o pipefail
+          make -j"$(nproc)" 2>&1 | tee build.log || make -j1 V=s 2>&1 | tee -a build.log
+          ccache -s || true
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-build-log-${{ matrix.device }}
+          path: ${{ env.SOURCE_DIR }}/build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Collect firmware artifacts
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          mkdir -p ../release
+          find "${TARGET_PATH}" -maxdepth 1 -type f \
+            \( -name '*.bin' -o -name '*.itb' -o -name '*.tar' -o -name '*.manifest' -o -name 'sha256sums' \) \
+            -exec cp -vt ../release {} +
+          ls -lh ../release
+
+      - name: Publish GitHub Release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.source.outputs.tag }}
+          name: ${{ steps.source.outputs.tag }}
+          body: |
+            - Source: `${SOURCE_REPO}@${SOURCE_BRANCH}` (`${{ steps.source.outputs.sha }}`)
+            - Device: `${{ matrix.device }}`
+            - Config: `configs/${{ matrix.device }}.config`
+          files: release/*
