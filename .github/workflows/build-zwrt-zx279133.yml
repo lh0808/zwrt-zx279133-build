@@ -45,6 +45,7 @@ jobs:
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          sudo apt-get clean
           df -h
 
       - name: Install build dependencies
@@ -68,7 +69,7 @@ jobs:
           SHA="$(git -C "${SOURCE_DIR}" rev-parse --short HEAD)"
           DATE="$(TZ=Asia/Shanghai date +%Y%m%d)"
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
-          echo "tag=zwrt-${DATE}-${SHA}-${{ matrix.device }}" >> "$GITHUB_OUTPUT"
+          echo "tag=zwrt-${DATE}-${SHA}-r${{ github.run_number }}-${{ matrix.device }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore ccache and source downloads
         uses: actions/cache@v4
@@ -178,11 +179,13 @@ jobs:
 
       - name: Collect firmware artifacts
         working-directory: ${{ env.SOURCE_DIR }}
+        env:
+          TAG: ${{ steps.source.outputs.tag }}
         run: |
           mkdir -p ../release
           find "${TARGET_PATH}" -maxdepth 1 -type f \
             \( -name '*.bin' -o -name '*.itb' -o -name '*.tar' -o -name '*.manifest' -o -name 'sha256sums' \) \
-            -exec cp -vt ../release {} +
+            -exec bash -c 'for f; do cp -v "$f" "../release/${TAG}-$(basename "$f")"; done' _ {} \;
           ls -lh ../release
 
       - name: Publish GitHub Release
