@@ -17,6 +17,7 @@ env:
   NIKKIC_REPO: user-7392/nikki-concord
   NIKKIC_VERSION: 0.1.0-r52
   NIKKIC_APK_NAME: luci-app-nikki-concord-0.1.0-r52.apk
+  GEO_MMDB_URL: https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb
   CCACHE_COMPILERCHECK: content
   CCACHE_SLOPPINESS: file_macro,locale,time_macros
   CCACHE_MAXSIZE: 4G
@@ -144,6 +145,20 @@ jobs:
           test -x files/etc/init.d/nikkic
           echo "==== Nikki Concord rootfs files ===="
           find files -maxdepth 5 -type f | sort | sed -n '1,120p'
+
+      - name: Stage offline GeoIP MMDB for Nikki Concord
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          set -euo pipefail
+          mkdir -p files/etc/nikkic/run/core files/lib/upgrade/keep.d
+          wget -q -O files/etc/nikkic/run/core/geoip.metadb "${GEO_MMDB_URL}"
+          mmdb_size="$(stat -c%s files/etc/nikkic/run/core/geoip.metadb)"
+          test "${mmdb_size}" -gt 1000000
+          printf '%s\n' '/etc/nikkic/run/core/geoip.metadb' > files/lib/upgrade/keep.d/nikkic-geo
+          chmod 0600 files/etc/nikkic/run/core/geoip.metadb
+          chmod 0644 files/lib/upgrade/keep.d/nikkic-geo
+          echo "GeoIP MMDB size: ${mmdb_size} bytes"
+          ls -lh files/etc/nikkic/run/core/geoip.metadb files/lib/upgrade/keep.d/nikkic-geo
 
       - name: Apply defconfig and verify selected packages
         working-directory: ${{ env.SOURCE_DIR }}
