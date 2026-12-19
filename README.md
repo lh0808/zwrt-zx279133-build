@@ -10,7 +10,7 @@
 ## 内置插件方向
 
 - Nikki Concord `0.1.0-r52`：APK 在 CI 中解包进 rootfs。
-- Prism、AdGuardHome、Tailscale 及其 LuCI 界面。
+- FlowProxy（分流 + 去广告）与 Nikki Concord（代理核心）；Prism、AdGuardHome 已移除；Tailscale 及其 LuCI 界面保留。
 - KSMBD / SMB：`kmod-fs-ksmbd`、`kmod-fs-netfs`、`kmod-fs-smbfs-common`、`ksmbd-server`、`ksmbd-hotplug`、`luci-app-ksmbd`。
 - 隧道与存储 kmod：GRE、IPIP、SIT、VXLAN、NTFS3、exFAT、FUSE、loop、USB UAS。
 -  Wake-on-LAN：`luci-app-wol`、`etherwake`。
