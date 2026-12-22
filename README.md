@@ -14,7 +14,7 @@
 - KSMBD / SMB：`kmod-fs-ksmbd`、`kmod-fs-netfs`、`kmod-fs-smbfs-common`、`ksmbd-server`、`ksmbd-hotplug`、`luci-app-ksmbd`。
 - 隧道与存储 kmod：GRE、IPIP、SIT、VXLAN、NTFS3、exFAT、FUSE、loop、USB UAS。
 -  Wake-on-LAN：`luci-app-wol`、`etherwake`。
-- ZTE Mesh：`zte-meshd`、`luci-app-zte-mesh`。
+- zmesh：`zmeshd`、`zmeshd-ir`、`zmesh-ctl`、`luci-app-zmesh`、`zmesh-agent`、`zmesh-mod-zte-oem`、`zmesh-mod-tplink-tpds`；板级配置自动带入 `prplmesh`、`prplmesh-helper`。
 
 ## F7615MV3 临时补丁
 
@@ -30,4 +30,4 @@ CI 在 clone next 后，把 F7615MV3 DTS 中 2.5G PHY 复位脚从 `gpio0.8` 改
 
 - 本次重建只包含 ZWRT ZX279133 矩阵：`star_sg350h`、`zte_f7615mv3`。
 - AN7581 / PonWrt 仓库不推送、不触发、不清缓存。
-- 每个 Job 启动时 clone 最新 `fxfall/ZWRT@next`；编译完成后用 Release tag 或 build.log 中的源码 SHA 核对 Mesh 回传修复与 fullcone 修复是否包含在内。
+- 每个 Job 启动时 clone 最新 `fxfall/ZWRT@next`；编译完成后用 Release tag 或 build.log 中的源码 SHA 核对 zmesh 安全/授权修复、漫游改动、MV3 LED 与 SQM-NPU v6.1 是否包含在内。
