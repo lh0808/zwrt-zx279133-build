@@ -72,6 +72,16 @@ jobs:
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
           echo "tag=zwrt-${DATE}-${SHA}-r${{ github.run_number }}-${{ matrix.device }}" >> "$GITHUB_OUTPUT"
 
+      - name: Inject EasyTier packages
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          git clone --depth 1 https://github.com/EasyTier/luci-app-easytier.git /tmp/easytier-pkg
+          mkdir -p package/easytier-local
+          cp -r /tmp/easytier-pkg/easytier /tmp/easytier-pkg/luci-app-easytier \
+                /tmp/easytier-pkg/version.mk package/easytier-local/
+          test -f package/easytier-local/easytier/Makefile
+          grep -m1 'PKG_NAME:=easytier' package/easytier-local/easytier/Makefile
+
       - name: Restore ccache and source downloads
         uses: actions/cache@v4
         with:
