@@ -1,25 +1,32 @@
-name: Build ZWRT ZX279133 NNP Test Firmware
+name: Build ZWRT ZX279133 Firmware
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 permissions:
   contents: write
 
 env:
   SOURCE_REPO: fxfall/ZWRT
-  SOURCE_BRANCH: nnp
-  SOURCE_DIR: zwrt-nnp
+  SOURCE_BRANCH: next
+  SOURCE_DIR: zwrt
   TARGET_PATH: bin/targets/zte/zx279133
+  NIKKIC_REPO: user-7392/nikki-concord
+  NIKKIC_VERSION: 0.1.0-r52
+  NIKKIC_APK_NAME: luci-app-nikki-concord-0.1.0-r52.apk
+  GEO_MMDB_URL: https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb
   CCACHE_COMPILERCHECK: content
   CCACHE_SLOPPINESS: file_macro,locale,time_macros
   CCACHE_MAXSIZE: 4G
 
 jobs:
   build:
-    name: Build NNP ${{ matrix.device }}
+    name: Build ${{ matrix.device }}
     concurrency:
-      group: zwrt-zx279133-nnp-${{ matrix.device }}
+      group: zwrt-zx279133-${{ matrix.device }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 300
@@ -29,6 +36,8 @@ jobs:
         device:
           - star_sg350h
           - zte_f7615mv3
+          - zte_f7615tv3
+          - zte_f7005mv3
 
     steps:
       - name: Checkout build configuration repository
@@ -56,14 +65,24 @@ jobs:
             rsync scons squashfs-tools subversion swig texinfo time uglifyjs upx-ucl \
             unzip wget xmlto xsltproc xxd zlib1g-dev zstd
 
-      - name: Clone ZWRT NNP source
+      - name: Clone ZWRT source
         id: source
         run: |
           git clone --depth=1 -b "${SOURCE_BRANCH}" "https://github.com/${SOURCE_REPO}.git" "${SOURCE_DIR}"
           SHA="$(git -C "${SOURCE_DIR}" rev-parse --short HEAD)"
           DATE="$(TZ=Asia/Shanghai date +%Y%m%d)"
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
-          echo "tag=zwrt-nnp-${DATE}-${SHA}-r${{ github.run_number }}-${{ matrix.device }}" >> "$GITHUB_OUTPUT"
+          echo "tag=zwrt-${DATE}-${SHA}-r${{ github.run_number }}-${{ matrix.device }}" >> "$GITHUB_OUTPUT"
+
+      - name: Inject EasyTier packages
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          git clone --depth 1 https://github.com/EasyTier/luci-app-easytier.git /tmp/easytier-pkg
+          mkdir -p package/easytier-local
+          cp -r /tmp/easytier-pkg/easytier /tmp/easytier-pkg/luci-app-easytier \
+                /tmp/easytier-pkg/version.mk package/easytier-local/
+          test -f package/easytier-local/easytier/Makefile
+          grep -m1 'PKG_NAME:=easytier' package/easytier-local/easytier/Makefile
 
       - name: Restore ccache and source downloads
         uses: actions/cache@v4
@@ -71,86 +90,102 @@ jobs:
           path: |
             ${{ env.SOURCE_DIR }}/.ccache
             ${{ env.SOURCE_DIR }}/dl
-          key: zwrt-nnp-${{ matrix.device }}-${{ hashFiles('configs/**') }}
+          key: zwrt-${{ matrix.device }}-${{ hashFiles('configs/**') }}
           restore-keys: |
-            zwrt-nnp-${{ matrix.device }}-
-            zwrt-nnp-
+            zwrt-${{ matrix.device }}-
+            zwrt-
 
       - name: Update and install feeds
         working-directory: ${{ env.SOURCE_DIR }}
         run: |
-          grep -q '^src-git virtualhere ' feeds.conf.default || echo 'src-git virtualhere https://github.com/altman08/luci-app-virtualhere.git' >> feeds.conf.default
-          grep -q '^src-git quarkdrive ' feeds.conf.default || echo 'src-git quarkdrive https://github.com/altman08/luci-app-quarkdrive-webdav.git' >> feeds.conf.default
-          mkdir -p package/easycwmp-local
-          cp -r ../packages/easycwmp ../packages/libmicroxml ../packages/luci-app-easycwmp ../packages/luci-app-homebox package/easycwmp-local/
-          chmod 0755 \
-            package/easycwmp-local/luci-app-easycwmp/root/usr/libexec/easycwmp-panel \
-            package/easycwmp-local/luci-app-homebox/root/usr/libexec/homebox-panel \
-            package/easycwmp-local/luci-app-homebox/root/etc/init.d/homebox \
-            package/easycwmp-local/luci-app-homebox/root/etc/uci-defaults/99-luci-app-homebox
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Apply F7615MV3 2.5G PHY reset GPIO patch
+      - name: Verify device profile exists in source
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          set -euo pipefail
+          if ! grep -rqs "define Device/${{ matrix.device }}" target/linux/zte/image; then
+            echo "::error::profile ${{ matrix.device }} not found in target/linux/zte/image"
+            exit 1
+          fi
+          grep -rn "define Device/${{ matrix.device }}" target/linux/zte/image
+
+      - name: Apply F7615MV3 2.5G PHY reset GPIO patch (idempotent)
         working-directory: ${{ env.SOURCE_DIR }}
         if: matrix.device == 'zte_f7615mv3'
         run: |
           set -euo pipefail
           dts="target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7615mv3.dts"
-          sed -i 's/gpio0 8 GPIO_ACTIVE_LOW/gpio1 0 GPIO_ACTIVE_LOW/' "$dts"
+          if grep -q 'gpio0 8 GPIO_ACTIVE_LOW' "$dts"; then
+            sed -i 's/gpio0 8 GPIO_ACTIVE_LOW/gpio1 0 GPIO_ACTIVE_LOW/' "$dts"
+            echo "patched: gpio0.8 -> gpio1.0"
+          else
+            echo "upstream next already carries gpio1.0, no patch needed"
+          fi
           grep -n 'reset-gpios' "$dts"
 
       - name: Copy device configuration
         working-directory: ${{ env.SOURCE_DIR }}
         run: cp "../configs/${{ matrix.device }}.config" .config
 
-      - name: Stage homebox, VirtualHere and prism-rs keep rules
-        working-directory: ${{ env.SOURCE_DIR }}
-        run: |
-          set -euo pipefail
-          mkdir -p files/usr/bin files/etc/rc.d files/lib/upgrade/keep.d
-
-          # ---- homebox 1.0.1 (arm64-musl) ----
-          wget -q -O /tmp/homebox.tar.gz https://github.com/sirpdboy/homebox/releases/download/v1.0.1/homebox-linux-arm64-musl-v1.0.1.tar.gz
-          echo 'e645229b4cffef9ab1d4b3989f1b9523f487bf3f570c4391c4b62522de3e6b7f  /tmp/homebox.tar.gz' | sha256sum -c -
-          tar -xzf /tmp/homebox.tar.gz -C /tmp homebox
-          install -m 0755 /tmp/homebox files/usr/bin/homebox
-          # init script, /etc/config/homebox and uci-defaults are shipped by luci-app-homebox package
-          mkdir -p files/etc/rc.d
-          ln -sfn /etc/init.d/homebox files/etc/rc.d/S95homebox
-
-          # ---- VirtualHere Server 4.8.9 (official arm64 a53 binary) ----
-          wget -q -O files/usr/bin/vhusbd https://www.virtualhere.com/sites/default/files/usbserver/vhusbdarm64a53
-          echo 'e25281275f9cd66977ef8991d0345949885cdd817abba41847a0f3a5757040a1  files/usr/bin/vhusbd' | sha256sum -c -
-          chmod 0755 files/usr/bin/vhusbd
-
-          # ---- prism-rs: keep user data (config/profile/rules/scripts) across sysupgrade ----
-          cat > files/lib/upgrade/keep.d/prism-rs <<'EOF'
-          /etc/config/prism_rs
-          /etc/prism-rs/profiles
-          /etc/prism-rs/rule
-          /etc/prism-rs/store
-          /etc/prism-rs/update-antiad.sh
-          /etc/prism-rs/update-sub.sh
-          /etc/crontabs/root
-          EOF
-          chmod 0644 files/lib/upgrade/keep.d/prism-rs
-
-          ls -l files/usr/bin/homebox files/usr/bin/vhusbd files/lib/upgrade/keep.d/prism-rs
-
-      - name: Download standalone Prism-RS rootfs for Release artifact
+      - name: Download and unpack Nikki Concord APK into rootfs
         working-directory: ${{ env.SOURCE_DIR }}
         env:
-          PRISM_RS_URL: https://github.com/xiaogang0306/zwrt-zx279133-build/releases/download/zwrt-20261226-ee027bb-r23-zte_f7615mv3/prism-rs-rootfs-r115.tar.gz
-          PRISM_RS_SHA256: 6b74f318b8cef4a7c36f2211aebd03f355a0160b6c4fd456b601d1a31a9f3e1b
+          NIKKIC_APK: dl/${{ env.NIKKIC_APK_NAME }}
+          NIKKIC_ROOTFS: files
         run: |
           set -euo pipefail
-          mkdir -p dl
-          wget -q --tries=3 --timeout=120 -O dl/prism-rs-rootfs-r115.tar.gz "${PRISM_RS_URL}"
-          echo "${PRISM_RS_SHA256}  dl/prism-rs-rootfs-r115.tar.gz" | sha256sum -c -
-          test -s dl/prism-rs-rootfs-r115.tar.gz
-          echo "==== Standalone Prism-RS rootfs retained for manual install ===="
-          ls -lh dl/prism-rs-rootfs-r115.tar.gz
+          mkdir -p dl files
+          url="https://github.com/${NIKKIC_REPO}/releases/download/v${NIKKIC_VERSION}/${NIKKIC_APK_NAME}"
+          echo "Downloading ${url}"
+          wget -q -O "${NIKKIC_APK}" "${url}"
+
+          python3 - <<'PY'
+          import io, os, tarfile, zlib
+          apk_path = os.environ["NIKKIC_APK"]
+          rootfs = os.environ["NIKKIC_ROOTFS"]
+          raw = open(apk_path, "rb").read()
+          streams, pos = [], 0
+          while pos < len(raw):
+              decoder = zlib.decompressobj(31)
+              streams.append(decoder.decompress(raw[pos:]))
+              pos = len(raw) - len(decoder.unused_data)
+          if len(streams) < 2:
+              raise SystemExit("Nikki Concord APK structure error: data archive missing")
+          with tarfile.open(fileobj=io.BytesIO(streams[1]), mode="r:") as tar:
+              tar.extractall(rootfs, filter="data")
+          PY
+
+          chmod 0755 files/etc/init.d/nikkic files/usr/libexec/nikkic-log
+          mkdir -p files/etc/rc.d
+          ln -sfn /etc/init.d/nikkic files/etc/rc.d/S99nikkic
+
+          core="files/usr/libexec/nikkic/concord"
+          if [ -f files/usr/libexec/nikkic/concord.gz ]; then
+              chmod 0644 files/usr/libexec/nikkic/concord.gz
+          else
+              chmod 0755 "${core}"
+          fi
+
+          test -f files/etc/config/nikkic
+          test -x files/etc/init.d/nikkic
+          echo "==== Nikki Concord rootfs files ===="
+          find files -maxdepth 5 -type f | sort | sed -n '1,120p'
+
+      - name: Stage offline GeoIP MMDB for Nikki Concord
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          set -euo pipefail
+          mkdir -p files/etc/nikkic/run/core files/lib/upgrade/keep.d
+          wget -q -O files/etc/nikkic/run/core/geoip.metadb "${GEO_MMDB_URL}"
+          mmdb_size="$(stat -c%s files/etc/nikkic/run/core/geoip.metadb)"
+          test "${mmdb_size}" -gt 1000000
+          printf '%s\n' '/etc/nikkic/run/core/geoip.metadb' > files/lib/upgrade/keep.d/nikkic-geo
+          chmod 0600 files/etc/nikkic/run/core/geoip.metadb
+          chmod 0644 files/lib/upgrade/keep.d/nikkic-geo
+          echo "GeoIP MMDB size: ${mmdb_size} bytes"
+          ls -lh files/etc/nikkic/run/core/geoip.metadb files/lib/upgrade/keep.d/nikkic-geo
 
       - name: Apply defconfig and verify selected packages
         working-directory: ${{ env.SOURCE_DIR }}
@@ -179,7 +214,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: zwrt-nnp-build-log-${{ matrix.device }}
+          name: zwrt-build-log-${{ matrix.device }}
           path: ${{ env.SOURCE_DIR }}/build.log
           if-no-files-found: ignore
           retention-days: 7
@@ -193,7 +228,6 @@ jobs:
           find "${TARGET_PATH}" -maxdepth 1 -type f \
             \( -name '*.bin' -o -name '*.itb' -o -name '*.tar' -o -name '*.manifest' -o -name 'sha256sums' \) \
             -exec bash -c 'for f; do cp -v "$f" "../release/${TAG}-$(basename "$f")"; done' _ {} \;
-          cp -v dl/prism-rs-rootfs-r115.tar.gz ../release/prism-rs-rootfs-r115.tar.gz
           ls -lh ../release
 
       - name: Publish GitHub Release
@@ -206,5 +240,4 @@ jobs:
             - Source: `${SOURCE_REPO}@${SOURCE_BRANCH}` (`${{ steps.source.outputs.sha }}`)
             - Device: `${{ matrix.device }}`
             - Config: `configs/${{ matrix.device }}.config`
-            - NNP experimental test build; package selection is unchanged from the mainline `next` matrix.
           files: release/*
