@@ -1,0 +1,25 @@
+{
+	"luci-app-easycwmp": {
+		"description": "EasyCwmp TR-069 客户端管理面板",
+		"read": {
+			"uci": [ "easycwmp" ],
+			"ubus": { "file": [ "exec" ] },
+			"file": {
+				"/usr/libexec/easycwmp-panel status": [ "exec" ],
+				"/usr/libexec/easycwmp-panel logs": [ "exec" ]
+			}
+		},
+		"write": {
+			"uci": [ "easycwmp" ],
+			"ubus": { "file": [ "exec" ] },
+			"file": {
+				"/usr/libexec/easycwmp-panel start": [ "exec" ],
+				"/usr/libexec/easycwmp-panel stop": [ "exec" ],
+				"/usr/libexec/easycwmp-panel restart": [ "exec" ],
+				"/usr/libexec/easycwmp-panel enable": [ "exec" ],
+				"/usr/libexec/easycwmp-panel disable": [ "exec" ],
+				"/usr/libexec/easycwmp-panel inform": [ "exec" ]
+			}
+		}
+	}
+}

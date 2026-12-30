@@ -1,0 +1,24 @@
+{
+	"luci-app-homebox": {
+		"description": "HomeBox 家庭测速服务管理面板",
+		"read": {
+			"uci": [ "homebox" ],
+			"ubus": { "file": [ "exec" ] },
+			"file": {
+				"/usr/libexec/homebox-panel status": [ "exec" ],
+				"/usr/libexec/homebox-panel logs": [ "exec" ]
+			}
+		},
+		"write": {
+			"uci": [ "homebox" ],
+			"ubus": { "file": [ "exec" ] },
+			"file": {
+				"/usr/libexec/homebox-panel start": [ "exec" ],
+				"/usr/libexec/homebox-panel stop": [ "exec" ],
+				"/usr/libexec/homebox-panel restart": [ "exec" ],
+				"/usr/libexec/homebox-panel enable": [ "exec" ],
+				"/usr/libexec/homebox-panel disable": [ "exec" ]
+			}
+		}
+	}
+}

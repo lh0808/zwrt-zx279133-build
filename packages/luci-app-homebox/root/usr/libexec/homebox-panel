@@ -1,0 +1,70 @@
+#!/bin/sh
+# Helper for luci-app-homebox (invoked via LuCI rpcd file exec)
+
+INIT="/etc/init.d/homebox"
+PROG="/usr/bin/homebox"
+
+is_running() {
+	pidof homebox >/dev/null 2>&1
+}
+
+is_enabled() {
+	[ -x "$INIT" ] && "$INIT" enabled >/dev/null 2>&1
+}
+
+cfg_get() {
+	local v
+	v="$(uci -q get "homebox.main.$1" 2>/dev/null)"
+	[ -n "$v" ] || v="$2"
+	printf '%s' "$v"
+}
+
+status_out() {
+	local running=0 enabled=0 pid="-" rss="-" port host ver="-" bin="-"
+
+	is_running && running=1
+	pid="$(pidof homebox 2>/dev/null | awk '{print $1}')"
+	[ -n "$pid" ] || pid="-"
+	is_enabled && enabled=1
+
+	port="$(cfg_get port 3300)"
+	host="$(cfg_get host 0.0.0.0)"
+	[ -x "$PROG" ] && bin="1"
+
+	ver="$("$PROG" --version 2>/dev/null | head -n 1)"
+	[ -n "$ver" ] || ver="-"
+
+	if [ "$running" = "1" ] && [ "$pid" != "-" ]; then
+		rss="$(awk '/VmRSS/{print $2}' "/proc/$pid/status" 2>/dev/null)"
+		[ -n "$rss" ] && rss="$((rss / 1024)) MB" || rss="-"
+	fi
+
+	printf 'running=%s\nenabled=%s\npid=%s\nport=%s\nhost=%s\nversion=%s\nrss=%s\nbin=%s\n' \
+		"$running" "$enabled" "$pid" "$port" "$host" "$ver" "$rss" "$bin"
+}
+
+case "$1" in
+	status)
+		status_out
+		;;
+	start|stop|restart)
+		[ -x "$INIT" ] || { echo "未找到 /etc/init.d/homebox"; exit 1; }
+		[ -x "$PROG" ] || { echo "未找到 /usr/bin/homebox（HomeBox 二进制未安装）"; exit 1; }
+		"$INIT" "$1" 2>&1
+		sleep 1
+		status_out
+		;;
+	enable)
+		[ -x "$INIT" ] && "$INIT" enable 2>&1 || echo "未找到 /etc/init.d/homebox"
+		;;
+	disable)
+		[ -x "$INIT" ] && "$INIT" disable 2>&1 || echo "未找到 /etc/init.d/homebox"
+		;;
+	logs)
+		logread 2>/dev/null | grep -i 'homebox' | tail -n 120
+		;;
+	*)
+		echo "usage: $0 {status|start|stop|restart|enable|disable|logs}"
+		exit 1
+		;;
+esac

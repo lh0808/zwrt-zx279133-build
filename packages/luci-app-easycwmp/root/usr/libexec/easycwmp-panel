@@ -1,0 +1,53 @@
+#!/bin/sh
+# Helper for luci-app-easycwmp (invoked via LuCI rpcd file exec)
+
+INIT="/etc/init.d/easycwmpd"
+
+is_running() {
+	pidof easycwmpd >/dev/null 2>&1
+}
+
+is_enabled() {
+	[ -x "$INIT" ] && "$INIT" enabled >/dev/null 2>&1 && return 0
+	ls /etc/rc.d/S*easycwmpd >/dev/null 2>&1
+}
+
+status_out() {
+	local running=0 enabled=0 pid="-" ver="-"
+	is_running && running=1
+	pid="$(pidof easycwmpd 2>/dev/null | awk '{print $1}')"
+	[ -n "$pid" ] || pid="-"
+	is_enabled && enabled=1
+	ver="$(apk info -e easycwmp 2>/dev/null | head -n 1)"
+	[ -n "$ver" ] || ver="-"
+	printf 'running=%s\nenabled=%s\npid=%s\nversion=%s\n' "$running" "$enabled" "$pid" "$ver"
+}
+
+case "$1" in
+	status)
+		status_out
+		;;
+	start|stop|restart)
+		[ -x "$INIT" ] || { echo "未找到 /etc/init.d/easycwmpd"; exit 1; }
+		"$INIT" "$1" 2>&1
+		sleep 2
+		status_out
+		;;
+	enable)
+		[ -x "$INIT" ] && "$INIT" enable 2>&1 || echo "未找到 /etc/init.d/easycwmpd"
+		;;
+	disable)
+		[ -x "$INIT" ] && "$INIT" disable 2>&1 || echo "未找到 /etc/init.d/easycwmpd"
+		;;
+	inform)
+		# 通过 easycwmpd 的 ubus 对象 tr069 触发一次连接请求事件（立即发起 Inform）
+		ubus call tr069 inform '{"event":"connection request"}' 2>&1
+		;;
+	logs)
+		logread 2>/dev/null | grep -iE 'easycwmp|tr069|cwmp' | tail -n 200
+		;;
+	*)
+		echo "usage: $0 {status|start|stop|restart|enable|disable|inform|logs}"
+		exit 1
+		;;
+esac
