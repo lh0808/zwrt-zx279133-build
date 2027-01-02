@@ -1,13 +1,16 @@
 name: Build ZWRT ZX279133 Firmware
-
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-
-permissions:
-  contents: write
+        on:
+        workflow_dispatch:
+        push:
+        branches:
+        - main
+        permissions:
+        contents: write
+        env:
+        SOURCE_REPO: fxfall/ZWRT
+        SOURCE_BRANCH: master
+        SOURCE_DIR: zwrt
+        TARGET_PATH: bin/targets/zte/zx279133
 
 env:
   SOURCE_REPO: fxfall/ZWRT
