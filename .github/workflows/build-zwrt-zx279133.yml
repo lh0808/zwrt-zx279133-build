@@ -11,7 +11,7 @@ permissions:
 
 env:
   SOURCE_REPO: fxfall/ZWRT
-  SOURCE_BRANCH: next
+  SOURCE_BRANCH: master
   SOURCE_DIR: zwrt
   TARGET_PATH: bin/targets/zte/zx279133
   NIKKIC_REPO: user-7392/nikki-concord
